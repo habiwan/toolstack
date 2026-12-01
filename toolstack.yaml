@@ -6,6 +6,13 @@ services:
       - 888:80
     restart: unless-stopped
     container_name: it-tools
+    labels:
+        # Required: comma-separated host port(s) to expose via Tailscale
+        - tailscale.ports=888
+        # Optional: "serve" (default, tailnet-only) or "funnel" (public internet; ports 443, 8443, 10000 only)
+        - tailscale.mode=serve
+        # Optional: backend prefix for local HTTPS services (e.g., "https+insecure://127.0.0.1")
+        - tailscale.backend_prefix=
  
   libretranslate:
     container_name: libretranslate
@@ -20,6 +27,13 @@ services:
     stdin_open: true
     healthcheck:
       test: ['CMD-SHELL', './venv/bin/python scripts/healthcheck.py']
+    labels:
+        # Required: comma-separated host port(s) to expose via Tailscale
+        - tailscale.ports=8088
+        # Optional: "serve" (default, tailnet-only) or "funnel" (public internet; ports 443, 8443, 10000 only)
+        - tailscale.mode=serve
+        # Optional: backend prefix for local HTTPS services (e.g., "https+insecure://127.0.0.1")
+        - tailscale.backend_prefix=
  
   stirlingtools:
       image: docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest
@@ -36,6 +50,31 @@ services:
           - 8800:8080
       container_name: stirling-pdf
       restart: unless-stopped
+      labels:
+        # Required: comma-separated host port(s) to expose via Tailscale
+        - tailscale.ports=8800
+        # Optional: "serve" (default, tailnet-only) or "funnel" (public internet; ports 443, 8443, 10000 only)
+        - tailscale.mode=serve
+        # Optional: backend prefix for local HTTPS services (e.g., "https+insecure://127.0.0.1")
+        - tailscale.backend_prefix=
+
+    kiwix:
+      image: ghcr.io/kiwix/kiwix-serve:latest
+      container_name: kiwix
+      restart: unless-stopped
+      ports:
+        - 8085:8080
+      volumes:
+        - /home/<user>/<kiwix-zim-folder>:/data:ro
+      command:
+        - /data/<file>.zim
+      labels:
+        # Required: comma-separated host port(s) to expose via Tailscale
+        - tailscale.ports=8085
+        # Optional: "serve" (default, tailnet-only) or "funnel" (public internet; ports 443, 8443, 10000 only)
+        - tailscale.mode=serve
+        # Optional: backend prefix for local HTTPS services (e.g., "https+insecure://127.0.0.1")
+        - tailscale.backend_prefix=
  
 volumes:
   pdfpipeline:
