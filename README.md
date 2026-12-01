@@ -1,43 +1,120 @@
-# Event-Driven Portainer Tools in a Stack 
-(& Tailscale Serve/Funnel Automation)
+# Event-Driven Portainer Tools in a Stack (& Tailscale Serve/Funnel Automation)
 
----
+Docker toolstack for Portainer featuring event-driven automation to dynamically expose and tear down Tailscale Serve or Funnel endpoints in real time as containers start and stop.
 
-Docker toolstack for Portainer, now featuring event-driven automation to dynamically expose and tear down Tailscale Serve endpoints when containers start and stop.
+## Included Services
+
+- **IT-Tools** (`corentinth/it-tools:latest`) — Developer utilities on host port `888`
+- **LibreTranslate** (`libretranslate/libretranslate:latest`) — Self-hosted translation API and web UI on host port `8088`
+- **Stirling-PDF** (`docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest`) — Local PDF manipulation suite on host port `8800`
+- **Kiwix Serve** (`ghcr.io/kiwix/kiwix-serve:latest`) — Offline ZIM library server on host port `8085`
 
 ## Prerequisites
 
-* **Portainer** installed and running
-* **Tailscale** installed and authenticated on the Docker host (with MagicDNS and HTTPS certificates enabled in your tailnet)
-* `jq` and `systemd` available on the host OS
+- **Portainer** installed and running
+- **Tailscale** installed and authenticated on the Docker host (with MagicDNS and HTTPS certificates enabled in your tailnet)
+- `jq` and `systemd` installed on the host OS (`sudo apt update && sudo apt install -y jq`)
 
 ## Quick Start (Portainer Stack)
 
-This stack does not require any `.env` configuration.
+1. Prepare a dedicated host directory containing your `.zim` file(s) for Kiwix (for example, `/home/<user>/<kiwix-zim-folder>/<file>.zim`).
+2. Open your **Portainer** dashboard and navigate to **Stacks** > **Add stack**.
+3. Paste the `docker-compose.yml` below into the stack web editor (updating the Kiwix volume path and `.zim` filename).
+4. Click **Deploy the stack**.
 
-1. Open your **Portainer** dashboard and navigate to **Stacks** > **Add stack**.
-2. Copy the `docker-compose.yml` YAML into the stack web editor.
-3. Click **Deploy the stack**.
+> **GPU Acceleration Note:** LibreTranslate offers a `-cuda` image tag if your host has an NVIDIA GPU. If running inside a **Proxmox** VM, pass through the GPU before switching to the CUDA image.
 
-> **GPU Acceleration Note:** There is a `libretranslate` `-cuda` image variant available if you have an NVIDIA GPU and want better performance. If you are running on **Proxmox**, remember to pass through the GPU to your VM first before deploying the CUDA variant.
+### `docker-compose.yml`
 
----
+```yaml
+services:
+  it-tools:
+    image: corentinth/it-tools:latest
+    container_name: it-tools
+    restart: unless-stopped
+    ports:
+      - 888:80
+    labels:
+      - tailscale.ports=888
+      - tailscale.mode=serve
+      - tailscale.backend_prefix=
 
-## Dynamic Tailscale Serve Automation
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    container_name: libretranslate
+    restart: unless-stopped
+    ports:
+      - 8088:5000
+    volumes:
+      - libretranslate_api_keys:/app/db
+      - libretranslate_models:/home/libretranslate/.local:rw
+    tty: true
+    stdin_open: true
+    healthcheck:
+      test: ['CMD-SHELL', './venv/bin/python scripts/healthcheck.py']
+    labels:
+      - tailscale.ports=8088
+      - tailscale.mode=serve
+      - tailscale.backend_prefix=
 
-This repository includes an event-driven `systemd` service and Bash listener that monitors the Docker socket (`/var/run/docker.sock`) in real time. Whenever a container with specific labels starts, stops, or dies, the automation automatically configures or tears down its corresponding `tailscale serve` HTTPS endpoint.
+  stirlingtools:
+    image: docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest
+    container_name: stirling-pdf
+    restart: unless-stopped
+    environment:
+      - LANGS=en_GB
+      - DISABLE_ADDITIONAL_FEATURES=false
+    volumes:
+      - pdfpipeline:/pipeline/
+      - pdflogs:/logs/
+      - pdfcustomFiles:/customFiles/
+      - pdfextraConfigs:/configs
+      - pdftrainingData:/usr/share/tessdata
+    ports:
+      - 8800:8080
+    labels:
+      - tailscale.ports=8800
+      - tailscale.mode=serve
+      - tailscale.backend_prefix=
+
+  kiwix:
+    image: ghcr.io/kiwix/kiwix-serve:latest
+    container_name: kiwix
+    restart: unless-stopped
+    ports:
+      - 8085:8080
+    volumes:
+      - /home/<user>/<kiwix-zim-folder>:/data:ro
+    command:
+      - /data/<file>.zim
+    labels:
+      - tailscale.ports=8085
+      - tailscale.mode=serve
+      - tailscale.backend_prefix=
+
+volumes:
+  pdfpipeline:
+  pdflogs:
+  pdfcustomFiles:
+  pdfextraConfigs:
+  pdftrainingData:
+  libretranslate_models:
+  libretranslate_api_keys:
+```
+
+## Dynamic Tailscale Serve / Funnel Automation
+
+An event-driven `systemd` service and Bash listener monitor the Docker socket (`/var/run/docker.sock`) in real time. Whenever a container with `tailscale.ports` starts, stops, or dies, the listener configures or removes only that container's `tailscale serve` or `tailscale funnel` rules—leaving all other Tailscale endpoints untouched.
 
 ### 1. Container Labels
 
-Add the following labels to any service in your Portainer stack to expose it automatically over your tailnet:
+Add these labels to any service in your Portainer stack:
 
-```yaml
-labels:
-  - "tailscale.serve.enable=true"
-  - "tailscale.serve.port=8080"       # Internal container port to proxy
-  - "tailscale.serve.path=/"          # Optional: URL path prefix (defaults to /)
-  - "tailscale.serve.https=443"       # Optional: Tailnet HTTPS port (defaults to 443)
-```
+| Label | Required | Description |
+| :--- | :--- | :--- |
+| `tailscale.ports` | Yes | Comma-separated host port(s) to expose (e.g., `8085` or `8085,8443`). |
+| `tailscale.mode` | No | `serve` (default, tailnet-only) or `funnel` (public internet; external `--https` ports `443`, `8443`, or `10000` only). |
+| `tailscale.backend_prefix` | No | Optional backend prefix for local HTTPS services (e.g., `https+insecure://127.0.0.1`). Leave empty for standard HTTP ports. |
 
 ### 2. Host Listener Script (`/usr/local/bin/docker-tailscale-serve.sh`)
 
@@ -47,30 +124,91 @@ Create the event listener script on your Docker host:
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Listen for container start, stop, and die events
-docker events --filter 'type=container' --filter 'event=start' --filter 'event=stop' --filter 'event=die' --format '{{json .}}' | while read -r event; do
-    status=$(echo "$event" | jq -r '.status')
-    cid=$(echo "$event" | jq -r '.id')
-    cname=$(echo "$event" | jq -r '.Actor.Attributes.name // empty')
+declare -A ACTIVE_CONTAINER_PORTS=()
 
-    enabled=$(echo "$event" | jq -r '.Actor.Attributes["tailscale.serve.enable"] // "false"')
-    [[ "$enabled" != "true" ]] && continue
+log() {
+  echo "[docker-tailscale-serve] $*"
+}
 
-    target_port=$(echo "$event" | jq -r '.Actor.Attributes["tailscale.serve.port"] // empty')
-    serve_path=$(echo "$event" | jq -r '.Actor.Attributes["tailscale.serve.path"] // "/"')
-    https_port=$(echo "$event" | jq -r '.Actor.Attributes["tailscale.serve.https"] // "443"')
+apply_container() {
+  local cid="$1"
+  local inspect_json
+  inspect_json=$(docker inspect "$cid" 2>/dev/null) || return 0
 
-    [[ -z "$target_port" ]] && continue
+  local cname ports_csv mode prefix
+  cname=$(jq -r '.[0].Name | ltrimstr("/")' <<<"$inspect_json")
+  ports_csv=$(jq -r '.[0].Config.Labels["tailscale.ports"] // empty' <<<"$inspect_json")
+  [[ -z "$ports_csv" ]] && return 0
+
+  mode=$(jq -r '.[0].Config.Labels["tailscale.mode"] // "serve"' <<<"$inspect_json")
+  prefix=$(jq -r '.[0].Config.Labels["tailscale.backend_prefix"] // empty' <<<"$inspect_json")
+
+  IFS=',' read -ra ports <<<"$ports_csv"
+  for raw_port in "${ports[@]}"; do
+    local port="${raw_port// /}"
+    [[ -z "$port" ]] && continue
+
+    local target="$port"
+    [[ -n "$prefix" ]] && target="${prefix}:${port}"
+
+    log "Exposing ${cname} (${cid:0:12}) via tailscale ${mode} on :${port} -> ${target}"
+    if [[ "$mode" == "funnel" ]]; then
+      tailscale funnel --bg --https="${port}" "${target}" || true
+    else
+      tailscale serve --bg --https="${port}" "${target}" || true
+    fi
+  done
+
+  ACTIVE_CONTAINER_PORTS["$cid"]="$ports_csv"
+}
+
+remove_container() {
+  local cid="$1"
+  local ports_csv="${ACTIVE_CONTAINER_PORTS[$cid]:-}"
+
+  if [[ -z "$ports_csv" ]]; then
+    ports_csv=$(docker inspect --format '{{index .Config.Labels "tailscale.ports"}}' "$cid" 2>/dev/null || true)
+  fi
+  [[ -z "$ports_csv" || "$ports_csv" == "<no value>" ]] && return 0
+
+  IFS=',' read -ra ports <<<"$ports_csv"
+  for raw_port in "${ports[@]}"; do
+    local port="${raw_port// /}"
+    [[ -z "$port" ]] && continue
+
+    log "Removing Tailscale rule for container ${cid:0:12} on :${port}"
+    tailscale serve --bg --https="${port}" off || true
+  done
+
+  unset 'ACTIVE_CONTAINER_PORTS["$cid"]'
+}
+
+# Reconcile already-running containers on startup
+log "Reconciling running containers..."
+while IFS= read -r cid; do
+  [[ -n "$cid" ]] && apply_container "$cid"
+done < <(docker ps -q)
+
+# Stream container lifecycle events in real time
+log "Listening for Docker container events..."
+docker events \
+  --filter 'type=container' \
+  --filter 'event=start' \
+  --filter 'event=die' \
+  --filter 'event=stop' \
+  --filter 'event=destroy' \
+  --format '{{json .}}' | while IFS= read -r event; do
+    status=$(jq -r '.status // .Action // empty' <<<"$event")
+    cid=$(jq -r '.id // .Actor.ID // empty' <<<"$event")
+    [[ -z "$cid" ]] && continue
 
     case "$status" in
-        start)
-            echo "[INFO] Exposing $cname ($cid) on https://$(hostname):${https_port}${serve_path} -> localhost:${target_port}"
-            tailscale serve --bg --https="${https_port}" --set-path="${serve_path}" "[http://127.0.0.1](http://127.0.0.1):${target_port}" || true
-            ;;
-        stop|die)
-            echo "[INFO] Tearing down Tailscale Serve for $cname ($cid) on port ${https_port} path${serve_path}"
-            tailscale serve --https="${https_port}" --set-path="${serve_path}" off || true
-            ;;
+      start)
+        apply_container "$cid"
+        ;;
+      stop|die|destroy)
+        remove_container "$cid"
+        ;;
     esac
 done
 ```
@@ -81,14 +219,15 @@ Make the script executable:
 sudo chmod +x /usr/local/bin/docker-tailscale-serve.sh
 ```
 
-### 3. Systemd Unit (`/etc/systemd/system/docker-tailscale-serve.service`)
+### 3. `systemd` Unit (`/etc/systemd/system/docker-tailscale-serve.service`)
 
 Create a `systemd` service so the listener starts on boot and restarts automatically on failure:
 
 ```ini
 [Unit]
-Description=Event-driven Tailscale Serve automation for Docker containers
+Description=Event-driven Tailscale Serve/Funnel automation for Docker containers
 After=network-online.target docker.service tailscaled.service
+Wants=network-online.target
 Requires=docker.service tailscaled.service
 
 [Service]
@@ -108,9 +247,9 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now docker-tailscale-serve.service
 ```
 
-### 4. Verify Status
+### 4. Verification
 
-Check the service logs and active Tailscale Serve routes:
+Check the service logs and active Tailscale Serve/Funnel routes:
 
 ```bash
 sudo journalctl -u docker-tailscale-serve.service -f
