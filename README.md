@@ -1,4 +1,7 @@
-# Event-Driven Portainer Tools in a Stack & Tailscale Serve/Funnel Automation
+# Event-Driven Portainer Tools in a Stack 
+(& Tailscale Serve/Funnel Automation)
+
+---
 
 Docker toolstack for Portainer, now featuring event-driven automation to dynamically expose and tear down Tailscale Serve endpoints when containers start and stop.
 
